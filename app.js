@@ -1,6 +1,6 @@
 'use strict';
 /* Gym · app de entreno. Todo se guarda en el móvil (IndexedDB). */
-const VERSION = '1.0';
+const VERSION = '1.1';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -36,6 +36,7 @@ const ICON = {
   tabP: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 10a4 4 0 0 1 8 0M12 10l1.5-2"/></svg>',
   tabD: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11h18a9 9 0 0 1-18 0z"/><path d="M9 7c0-1.5 1-2.5 2-3M14 7c0-1.5 1-2.5 2-3"/></svg>',
   tabA: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+  tabH: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5"/><path d="M3.5 3.5v5h5"/><path d="M12 7.5V12l3 2"/></svg>',
 };
 
 /* ---------- almacenamiento ---------- */
@@ -47,7 +48,7 @@ const DB = {
 };
 const emptyState = () => ({ app: 'gym', format: 1, settings: { theme: 'negro', sound: true, vibrate: true, backupEveryDays: 7, lastBackup: null, routineOrder: [] }, routines: [], exercises: {}, sessions: [], bodyweights: [], pending: { freeMeals: 0, drinks: 0, tags: [], note: '' }, phases: [], foods: {}, diets: [], active: null });
 let S = null;
-const U = { view: 'hoy', sheet: null, range: '1a', edit: null, pendingRestore: null };
+const U = { view: 'hoy', sheet: null, range: '1a', edit: null, pendingRestore: null, hf: null, hs: null, hScroll: 0 };
 let saveT = null;
 function save(now) {
   clearTimeout(saveT);
@@ -213,9 +214,9 @@ addEventListener('popstate', e => {
 
 function nav() {
   const v = U.view;
-  const g = ['hoy', 'entreno', 'sesion'].includes(v) ? 'e' : v === 'peso' ? 'p' : v === 'dieta' ? 'd' : 'a';
+  const g = ['hoy', 'entreno', 'sesion'].includes(v) ? 'e' : ['historial', 'hdet'].includes(v) ? 'h' : v === 'peso' ? 'p' : v === 'dieta' ? 'd' : 'a';
   const b = (k, a, ic, t) => `<button type="button" data-a="tab" data-t="${a}" ${g === k ? 'aria-current="page"' : ''}>${ic}${t}</button>`;
-  return `<nav class="tabs">${b('e', 'e', ICON.tabE, 'Entreno')}${b('p', 'peso', ICON.tabP, 'Peso')}${b('d', 'dieta', ICON.tabD, 'Dieta')}${b('a', 'ajustes', ICON.tabA, 'Ajustes')}</nav>`;
+  return `<nav class="tabs">${b('e', 'e', ICON.tabE, 'Entreno')}${b('h', 'historial', ICON.tabH, 'Historial')}${b('p', 'peso', ICON.tabP, 'Peso')}${b('d', 'dieta', ICON.tabD, 'Dieta')}${b('a', 'ajustes', ICON.tabA, 'Ajustes')}</nav>`;
 }
 
 function render(resetScroll) {
@@ -227,10 +228,11 @@ function render(resetScroll) {
   if (!S.routines.length && !['ajustes'].includes(U.view)) html = vWelcome();
   else {
     if (['entreno', 'sesion'].includes(U.view) && !S.active) U.view = 'hoy';
-    html = ({ hoy: vHoy, entreno: vEntreno, sesion: vSesion, peso: vPeso, dieta: vDieta, ajustes: vAjustes, rutinas: vRutinas, editar: vEditar })[U.view]();
+    html = ({ hoy: vHoy, entreno: vEntreno, sesion: vSesion, historial: vHist, hdet: vHistDet, peso: vPeso, dieta: vDieta, ajustes: vAjustes, rutinas: vRutinas, editar: vEditar })[U.view]();
   }
   $('#app').innerHTML = `<main id="main">${html}</main>${S.routines.length ? nav() : ''}`;
-  $('#main').scrollTop = top;
+  // al volver de un entreno del historial, la lista sigue donde estaba
+  $('#main').scrollTop = U.view === 'historial' && resetScroll && U.hScroll ? U.hScroll : top;
   drawTimer(); renderSheet();
 }
 
@@ -470,7 +472,7 @@ function vAjustes() {
   const temas = { negro: 'Negro total', grafito: 'Grafito', azul: 'Azul noche' };
   return `<div><h1 class="h1">Ajustes</h1><div class="sub">Todo se guarda en este móvil, también sin cobertura</div></div>
   <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
-    <div class="stat"><b style="color:var(--tx)">${S.sessions.length}</b><span>entrenos</span></div>
+    <button type="button" class="stat" style="text-align:left" data-a="tab" data-t="historial"><b style="color:var(--tx)">${S.sessions.length}</b><span>entrenos ›</span></button>
     <div class="stat"><b style="color:var(--tx)">${S.bodyweights.length}</b><span>pesajes</span></div>
     <div class="stat"><b style="color:var(--tx)">${orderedRoutines().length}</b><span>rutinas</span></div></div>
   <div class="card col" style="gap:10px"><div class="lbl">Copia de seguridad</div>
@@ -514,6 +516,66 @@ function vEditar() {
   <div class="col" style="gap:4px"><label for="edNote" style="font-size:12px;color:var(--mute)">Nota fija (posición de la máquina, agarre…)</label><input id="edNote" class="inp" data-f="note" value="${esc(ex.note || '')}"></div>
   <button class="btn acc big" data-a="edSave">Guardar</button>
   ${E.isNew ? '' : '<button class="btn danger" data-a="edArchive">Quitar este ejercicio de la rutina</button>'}`;
+}
+
+/* ---------- historial ---------- */
+const fFecha = s => { const d = pISO(s); return d.getDate() + ' ' + M3[d.getMonth()] + ' ' + d.getFullYear(); };
+const pl = (n, uno, varios) => n + ' ' + (n === 1 ? uno : varios);
+const workDone = s => s.entries.reduce((n, en) => n + en.sets.filter(x => x.type !== 'warm' && x.reps != null).length, 0);
+const exName = id => (EX(id) && EX(id).name) || id;
+const histList = () => S.sessions.filter(s => !U.hf || s.routineId === U.hf); // de la más antigua a la más reciente
+function fDur(s) {
+  if (!s.startedAt || !s.endedAt) return '';
+  const m = Math.round((s.endedAt - s.startedAt) / 60000);
+  if (m < 1) return '';
+  return m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min' : m + ' min';
+}
+function vHist() {
+  const all = S.sessions;
+  const head = `<div><h1 class="h1">Historial</h1><div class="sub">${all.length ? `${all.length} entrenos desde el ${fFecha(all[0].date)}` : 'Aquí verás tus entrenos terminados'}</div></div>`;
+  if (!all.length) return head + '<div class="empty">Aún no hay entrenos guardados. Cuando termines uno, aparecerá aquí.</div>';
+  const f = U.hf;
+  const filt = `<div class="seg" role="group" aria-label="Filtrar por rutina"><button type="button" data-a="hFilter" data-r="" aria-pressed="${!f}">Todas</button>${orderedRoutines().map(r => `<button type="button" data-a="hFilter" data-r="${r.id}" aria-pressed="${f === r.id}" aria-label="Rutina ${esc(r.num)}: ${esc(r.name)}">${esc(r.num)}</button>`).join('')}</div>`;
+  const list = histList().slice().reverse();
+  let html = '', mk = '';
+  list.forEach(s => {
+    const d = pISO(s.date), k = s.date.slice(0, 7);
+    if (k !== mk) { if (mk) html += '</div>'; mk = k; html += `<div class="lbl" style="padding:8px 4px 0">${ML[d.getMonth()]} ${d.getFullYear()}</div><div class="card" style="padding:2px 12px">`; }
+    const r = R(s.routineId);
+    const star = s.entries.some(en => en.sets.some(x => x.star && x.note));
+    html += `<button type="button" class="hl" data-a="hOpen" data-id="${esc(s.id)}"><span class="dn"><b>${d.getDate()}</b><small>${D3[d.getDay()]}</small></span><span class="tx"><b>${r ? esc(r.num) + ' · ' + esc(r.name) : 'Rutina'}</b><small>${pl(s.entries.length, 'ejercicio', 'ejercicios')} · ${pl(workDone(s), 'serie', 'series')}${star ? ' · <span class="ok">$ notas</span>' : ''}</small></span><span class="ch" aria-hidden="true">›</span></button>`;
+  });
+  if (mk) html += '</div>';
+  return head + filt + (html || '<div class="empty">No hay entrenos de esta rutina.</div>');
+}
+function vHistDet() {
+  const l = histList(), i = l.findIndex(x => x.id === U.hs), s = l[i];
+  if (!s) { U.view = 'historial'; return vHist(); }
+  const r = R(s.routineId), prev = l[i - 1], next = l[i + 1];
+  const info = [pl(s.entries.length, 'ejercicio', 'ejercicios'), pl(workDone(s), 'serie', 'series'), fDur(s), s.cardio === true ? 'cardio hecho' : '', s.source === 'excel' ? 'del Excel' : ''].filter(Boolean).join(' · ');
+  const exs = s.entries.map(en => {
+    const ex = EX(en.exerciseId);
+    const vids = [...new Set(en.sets.map(x => x.v || en.variantId))];
+    const vn = id => ex ? VAR(ex, id).name : '';
+    const showV = ex && (ex.variants.length > 1 || vids.length > 1 || vn(vids[0]) !== 'Normal');
+    const mixed = vids.length > 1;
+    const cnt = { warm: 0, work: 0 };
+    const rows = en.sets.map(x => {
+      const w = x.type === 'warm', n = ++cnt[w ? 'warm' : 'work'];
+      const reps = x.skipped ? '<span class="n m">✕</span>' : x.reps != null ? `<span class="n" style="color:var(--acc);font-weight:700">${x.reps}</span>` : '<span class="n m">–</span>';
+      const kg = `<span><span class="n">${fmtKg(x.kg)}</span>${x.extra ? `<span class="xb">+${x.extra}</span>` : ''}${mixed ? `<small class="vn">${esc(vn(x.v || en.variantId))}</small>` : ''}</span>`;
+      const nota = x.note ? `<span class="nota ${x.star ? 'star' : ''}">${esc(x.note)}${x.star ? ' $' : ''}</span>` : x.skipped ? '<span class="nota">no hecha</span>' : '<span></span>';
+      return `<div class="htr ${w ? 'warm' : ''}"><span class="n m">${w ? 'C' + n : n}</span>${kg}${reps}${nota}</div>`;
+    }).join('');
+    return `<div class="htbl"><div class="row" style="gap:8px;padding-bottom:6px"><div class="grow" style="font:700 20px/1.1 'Barlow Condensed',sans-serif;text-transform:uppercase">${esc(exName(en.exerciseId))}</div>${showV ? `<span class="sub" style="font-size:12px;text-align:right">${vids.map(id => esc(vn(id))).join(' → ')}</span>` : ''}</div>
+      <div class="htr hd"><span>#</span><span>KG</span><span>REPES</span><span>NOTA</span></div>${rows}</div>`;
+  }).join('');
+  const stepB = (x, dd, t) => x ? `<button type="button" class="btn line" style="height:56px;flex-direction:column;gap:2px" data-a="hStep" data-d="${dd}"><span>${t}</span><span style="font-size:12px;font-weight:500;color:var(--mute)">${fDia(x.date)}${U.hf ? '' : ' · rutina ' + esc((R(x.routineId) || {}).num || '')}</span></button>` : `<button type="button" class="btn line" style="height:56px" disabled>${t}</button>`;
+  return `<div class="row" style="height:44px"><button class="iconbtn" data-a="hBack" aria-label="Volver al historial">${ICON.back}</button><div class="grow"><div style="font-size:12px;color:var(--mute)">${r ? 'Rutina ' + esc(r.num) : 'Rutina'}</div><div style="font-size:15px;font-weight:600">${r ? esc(r.name) : ''}</div></div></div>
+  <div><h1 class="h1" style="font-size:30px">${cap(DIAS[pISO(s.date).getDay()])} ${fFecha(s.date)}</h1><div class="sub">${info}</div></div>
+  ${exs || '<div class="empty">Este entreno no tiene series apuntadas.</div>'}
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">${stepB(prev, -1, '‹ Anterior')}${stepB(next, 1, 'Siguiente ›')}</div>
+  <button class="btn danger" data-a="hDel">Borrar este entreno</button>`;
 }
 
 /* ---------- hojas ---------- */
@@ -575,7 +637,13 @@ function renderSheet() {
 
 /* ---------- acciones ---------- */
 const A = {
-  tab(d) { if (d.t === 'e') go(S.active ? 'entreno' : 'hoy'); else go(d.t); },
+  tab(d) { if (d.t === 'historial') U.hScroll = 0; if (d.t === 'e') go(S.active ? 'entreno' : 'hoy'); else go(d.t); },
+  hFilter(d) { U.hf = d.r || null; U.hScroll = 0; render(true); },
+  hOpen(d) { U.hScroll = $('#main').scrollTop; U.hs = d.id; go('hdet'); },
+  hBack() { history.back(); },
+  hStep(d) { const l = histList(), n = l[l.findIndex(x => x.id === U.hs) + +d.d]; if (n) { U.hs = n.id; render(true); } },
+  hDel() { const s = S.sessions.find(x => x.id === U.hs); if (!s) return; U.sheet = { t: 'confirm', title: 'Borrar entreno', msg: `Se borra del historial el entreno del ${fDiaL(s.date)} (${pl(workDone(s), 'serie', 'series')}). No se puede deshacer.`, ok: 'hDelOk', okLabel: 'Borrar' }; renderSheet(); },
+  hDelOk() { S.sessions = S.sessions.filter(x => x.id !== U.hs); U.hs = null; U.sheet = null; renderSheet(); save(true); history.back(); toast('Entreno borrado'); },
   goEntreno() { go('entreno'); },
   sesion() { go('sesion'); },
   pickRoutine() { U.sheet = { t: 'pick' }; renderSheet(); },
