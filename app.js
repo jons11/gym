@@ -1,6 +1,6 @@
 'use strict';
 /* Gym · app de entreno. Todo se guarda en el móvil (IndexedDB). */
-const VERSION = '1.2';
+const VERSION = '1.2.1';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -186,7 +186,7 @@ function drawTimer() {
   el.className = t.state;
   let time, lbl = 'Descanso', sub, fill = 0;
   if (t.state === 'rest') { const rem = (t.end - now) / 1000; time = fmtT(rem); fill = 100 * Math.max(0, rem) / t.dur; sub = 'de ' + fmtT(t.dur); }
-  else if (t.state === 'go') { time = '¡VAMOS!'; lbl = 'Siguiente serie'; sub = 'descanso terminado hace ' + fmtT((now - t.goAt) / 1000); }
+  else if (t.state === 'go') { time = 'START'; lbl = 'Siguiente serie'; sub = 'descanso terminado hace ' + fmtT((now - t.goAt) / 1000); }
   else { time = fmtT(restDur()); sub = 'parado · toca Empezar'; }
   $('#tmTime').textContent = time; $('#tmLbl').textContent = lbl; $('#tmSub').textContent = sub; $('#tmFill').style.width = fill + '%';
   const b = $('#tmBtn'), want = t.state === 'idle' ? 'restart' : 'skip';
