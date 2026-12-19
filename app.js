@@ -1,6 +1,6 @@
 'use strict';
 /* Gym · app de entreno. Todo se guarda en el móvil (IndexedDB). */
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -492,6 +492,8 @@ function vAjustes() {
     ${li('csvE', 'Exportar entrenos a hoja de cálculo', 'CSV')}${li('csvP', 'Exportar pesos a hoja de cálculo', 'CSV')}${li('restore', 'Restaurar una copia', '')}</div></div>
   <div class="col" style="gap:0"><div class="lbl" style="padding:0 4px 4px">Preferencias</div><div class="list">
     ${li('theme', 'Tema', temas[st.theme] || 'Negro total')}${li('rutinas', 'Rutinas y ejercicios', orderedRoutines().length + ' rutinas')}${li('sound', 'Sonido del descanso', st.sound ? 'Activado' : 'Desactivado')}${li('vib', 'Vibración al acabar', st.vibrate ? 'Activada' : 'Desactivada')}</div></div>
+  <div class="col" style="gap:0"><div class="lbl" style="padding:0 4px 4px">App</div><div class="list">
+    ${li('checkUpd', U.newSW ? 'Hay una versión nueva lista' : 'Buscar actualización', U.newSW ? 'Recargar' : '')}</div></div>
   <div class="sub" style="text-align:center;font-size:12px">Gym · versión ${VERSION}</div>`;
 }
 
@@ -803,6 +805,7 @@ const A = {
   bwDel() { S.bodyweights = S.bodyweights.filter(b => b.date !== U.sheet.d); U.sheet = null; save(); render(); toast('Pesaje borrado'); },
   /* ajustes */
   backup: doBackup,
+  checkUpd,
   backupEvery() { const o = [7, 14, 0], st = S.settings; st.backupEveryDays = o[(o.indexOf(st.backupEveryDays) + 1) % o.length]; save(); render(); },
   csvE: exportCsvE, csvP: exportCsvP,
   restore() { $('#fileIn').value = ''; $('#fileIn').click(); },
@@ -976,12 +979,66 @@ function migrate() {
 })();
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { if (S) save(true); }
-  else if (S && S.active) { keepAwake(); if (ctx) { ctx.resume().catch(() => { }); schedule(); } tick(); }
+  else { checkSW(); if (S && S.active) { keepAwake(); if (ctx) { ctx.resume().catch(() => { }); schedule(); } tick(); } }
 });
 addEventListener('pagehide', () => { if (S) save(true); });
 
+/* ---------- actualizaciones ---------- */
+// Ajustes → Buscar actualización: mira la versión publicada (sin cachés por medio) y, si es otra, la instala y recarga.
+// El entreno en curso se guarda antes de recargar.
+async function checkUpd() {
+  if (U.updBusy) return;
+  if (U.newSW) { U.updBusy = true; await save(true); location.reload(); return; }
+  if (!navigator.onLine) { toast('Sin conexión. Conéctate para buscar actualizaciones.'); return; }
+  U.updBusy = true; toast('Buscando actualización…');
+  try {
+    const r = await fetch('app.js?t=' + Date.now(), { cache: 'no-store' });
+    const m = r.ok && (await r.text()).match(/VERSION\s*=\s*'([^']+)'/);
+    if (!m) throw new Error('sin versión');
+    if (m[1] === VERSION) { toast('Ya tienes la última versión (' + VERSION + ')'); U.updBusy = false; return; }
+    toast('Actualizando a la versión ' + m[1] + '…');
+    await updateNow();
+  } catch (e) { toast('No se pudo comprobar. Prueba otra vez con buena conexión.'); U.updBusy = false; }
+}
+async function updateNow() {
+  U.updating = true;
+  await save(true);
+  // 1) Archivos recién bajados en la caché (las fuentes no cambian).
+  try {
+    for (const k of await caches.keys()) {
+      const c = await caches.open(k);
+      for (const req of await c.keys()) {
+        if (req.url.includes('/fonts/')) continue;
+        const r = await fetch(req.url.split('?')[0] + '?t=' + Date.now(), { cache: 'no-store' });
+        if (r.ok) await c.put(req, r);
+      }
+    }
+  } catch (e) { }
+  // 2) El service worker nuevo, si lo hay: esperar a que se active (máx. 10 s).
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg) {
+      await reg.update();
+      const w = reg.installing || reg.waiting;
+      if (w) await new Promise(ok => { const t = setTimeout(ok, 10000); w.addEventListener('statechange', () => { if (w.state === 'activated' || w.state === 'redundant') { clearTimeout(t); ok(); } }); });
+    }
+  } catch (e) { }
+  location.reload();
+}
+// Al volver a la app (estaba en segundo plano) también busca versión nueva, como mucho cada 10 min.
+let lastSWCheck = 0;
+function checkSW() {
+  if (!('serviceWorker' in navigator) || !navigator.onLine || Date.now() - lastSWCheck < 10 * 60e3) return;
+  lastSWCheck = Date.now();
+  navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { });
+}
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').catch(() => { });
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('Hay una versión nueva de la app', 'Recargar', () => location.reload()); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had || U.updating) return;
+    U.newSW = true; // el aviso dura poco; en Ajustes queda "Hay una versión nueva lista"
+    toast('Hay una versión nueva de la app', 'Recargar', () => { save(true); location.reload(); });
+    if (U.view === 'ajustes' && !U.sheet) render();
+  });
 }
