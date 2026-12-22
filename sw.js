@@ -1,7 +1,7 @@
 // Gym · funciona sin conexión: sirve la app desde la caché y la actualiza por detrás.
 // Al cambiar cualquier archivo de la app, sube la versión de C (y VERSION en app.js, que es lo que mira
 // el botón Ajustes → Buscar actualización).
-const C = 'gym-v5';
+const C = 'gym-v6';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'fonts/barlow-condensed-latin-500-normal.woff2', 'fonts/barlow-condensed-latin-600-normal.woff2', 'fonts/barlow-condensed-latin-700-normal.woff2',
   'fonts/inter-latin-400-normal.woff2', 'fonts/inter-latin-500-normal.woff2', 'fonts/inter-latin-600-normal.woff2', 'fonts/inter-latin-700-normal.woff2'];

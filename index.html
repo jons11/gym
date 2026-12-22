@@ -120,6 +120,9 @@ textarea.inp{height:96px;padding:10px 12px;resize:none}
 .stp button{width:64px;height:58px;border-radius:14px;background:var(--s3);font-size:28px;flex:none}
 .stp .val{flex:1;height:58px;border-radius:14px;background:var(--bg);border:1px solid var(--line);display:flex;align-items:baseline;justify-content:center;gap:6px;padding-top:4px;font:700 42px/1.2 'Barlow Condensed',sans-serif;color:var(--acc)}
 .stp .val small{font:500 16px Inter;color:var(--mute)}
+.stp .val input{flex:1 1 0;min-width:0;width:0;background:none;border:0;outline:0;padding:0;text-align:right;font:inherit;color:inherit}
+.stp .val small{flex:1 1 0}
+.stp .val:focus-within{border-color:var(--acc)}
 
 #toast{position:fixed;left:16px;right:16px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:30;max-width:528px;margin:0 auto;background:var(--s3);border:1px solid var(--line);border-radius:14px;padding:10px 12px;display:none;align-items:center;gap:10px;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
 #toast.show{display:flex}

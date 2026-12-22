@@ -1,6 +1,6 @@
 'use strict';
 /* Gym · app de entreno. Todo se guarda en el móvil (IndexedDB). */
-const VERSION = '1.2.2';
+const VERSION = '1.2.3';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -73,7 +73,8 @@ function lastFor(exId, vid) {
     if (!en) continue;
     const sets = en.sets.filter(x => (x.v || en.variantId) === vid);
     const work = sets.filter(x => x.type !== 'warm'), warm = sets.filter(x => x.type === 'warm');
-    if (work.some(x => x.reps != null || x.skipped)) return { date: s.date, work, warm };
+    const byK = arr => { const o = []; arr.forEach((x, i) => { const k = x.k ?? i; if (o[k] === undefined) o[k] = x; }); return o; };
+    if (work.some(x => x.reps != null || x.skipped)) return { date: s.date, work: byK(work), warm: byK(warm) };
   }
   return null;
 }
@@ -109,6 +110,23 @@ const cardioTxt = c => [(c.name || 'Cardio') + (c.min != null ? ' ' + fmtKg(c.mi
 function planSlot(s, en) { const ex = EX(S.active.cur), v = ex && VAR(ex, s.v || en.variantId), arr = v && (s.type === 'warm' ? v.warmup : v.sets); return (arr && arr[s.k]) || null; }
 const isLogged = s => s.reps != null || s.skipped;
 const curIdx = en => en.sets.findIndex(s => !isLogged(s));
+// Cada máquina tiene sus propias series del día: en.sets = las de la máquina elegida, en.other[vid] = las de las demás.
+const allSets = en => [en.sets, ...Object.values(en.other || {})];
+const nWork = ss => ss.filter(s => s.type === 'work' && isLogged(s)).length;
+const enDone = en => allSets(en).some(ss => ss.length && ss.every(isLogged));
+function showVar(en, vid) { // pasa a la máquina vid sin tocar las series de la otra
+  if (en.variantId === vid) return;
+  en.other = en.other || {};
+  en.other[en.variantId] = en.sets;
+  en.sets = en.other[vid] || planSets(VAR(EX(S.active.cur), vid));
+  delete en.other[vid];
+  en.variantId = vid;
+}
+function showBest(en) { // al volver a un ejercicio: si en la máquina elegida no hay nada y en otra sí, enseña esa
+  if (en.sets.some(isLogged)) return;
+  const best = Object.entries(en.other || {}).filter(([, ss]) => ss.some(isLogged)).sort((x, y) => nWork(y[1]) - nWork(x[1]))[0];
+  if (best) showVar(en, best[0]);
+}
 function startSession(rid) {
   const r = R(rid);
   S.active = { id: uid('s'), routineId: rid, date: today(), startedAt: Date.now(), restDelta: 0, order: [...r.exercises], cur: r.exercises[0], entries: {}, cardio: r.cardio ? { ...r.cardio, done: true } : null, timer: { state: 'idle' } };
@@ -125,8 +143,13 @@ function finishSession() {
   const entries = [];
   a.order.forEach(id => {
     const en = a.entries[id]; if (!en) return;
-    const sets = en.sets.filter(s => isLogged(s) || s.note).map(s => { const o = { ...s }; delete o.planReps; return o; });
-    if (sets.length) entries.push({ exerciseId: id, variantId: en.variantId, sets });
+    // las series de cada máquina, cada una con su máquina (en el orden de las máquinas del ejercicio)
+    const ex = EX(id), ord = ex ? ex.variants.map(v => v.id) : [], pos = vid => { const i = ord.indexOf(vid); return i < 0 ? 99 : i; };
+    const groups = { ...(en.other || {}), [en.variantId]: en.sets };
+    const vids = Object.keys(groups).sort((x, y) => pos(x) - pos(y));
+    const sets = vids.flatMap(vid => groups[vid].filter(s => isLogged(s) || s.note).map(s => { const o = { ...s, v: s.v || vid }; delete o.planReps; return o; }));
+    const main = vids.slice().sort((x, y) => nWork(groups[y]) - nWork(groups[x]) || (y === en.variantId) - (x === en.variantId))[0];
+    if (sets.length) entries.push({ exerciseId: id, variantId: main, sets });
   });
   stopTimer(true);
   if (entries.length) {
@@ -276,7 +299,7 @@ function vHoy() {
   let main;
   if (a) {
     const r = R(a.routineId), n = a.order.length;
-    const hechos = a.order.filter(id => { const en = a.entries[id]; return en && en.sets.length && curIdx(en) < 0; }).length;
+    const hechos = a.order.filter(id => { const en = a.entries[id]; return en && enDone(en); }).length;
     main = `<div class="card col" style="gap:12px"><div class="lbl">Entreno en curso</div>
       <div class="row" style="gap:14px"><div class="num" style="width:56px;height:56px;flex:none;border-radius:16px;background:var(--acc);color:var(--onacc);font-size:36px;font-weight:700;display:flex;align-items:center;justify-content:center">${esc(r.num)}</div><div class="h2">${esc(r.name)}</div></div>
       <div class="sub">${hechos} de ${n} ejercicios terminados</div>
@@ -375,7 +398,8 @@ function vSesion() {
   const items = a.order.map((id, k) => {
     const ex = EX(id); if (!ex) return '';
     const en = a.entries[id];
-    const w = en ? en.sets.filter(s => s.type === 'work') : [];
+    const best = en ? allSets(en).reduce((b, ss) => nWork(ss) > nWork(b) ? ss : b, en.sets) : [];
+    const w = best.filter(s => s.type === 'work');
     const done = w.filter(isLogged).length, tot = en ? w.length : (ex.variants[0].sets || []).length;
     const st = en && tot && done === tot ? `<span class="ok">${ICON.check}</span>` : `<span style="color:var(--mute)">${done}/${tot}</span>`;
     return `<button class="li" data-a="openEx" data-id="${id}"><span class="row" style="gap:10px"><span class="num" style="font-size:18px;color:var(--mute);width:18px">${k + 1}</span><span>${esc(ex.name)}</span></span><span>${st}</span></button>`;
@@ -634,12 +658,13 @@ function renderSheet() {
     const sug = s.type === 'work' && suggestUp(ex, s, ls);
     h = `${grab}<div><h2 class="h2">${s.type === 'warm' ? 'Calentamiento ' + (s.k + 1) : 'Serie ' + (s.k + 1)} · peso de hoy</h2><div class="sub">Plan: ${plan ? fmtKg(plan.kg) + ' kg' + (plan.extra ? ' +' + plan.extra : '') : '–'}${ls ? ` · última vez: ${fmtKg(ls.kg)} kg${ls.extra ? ' +' + ls.extra : ''} × ${ls.reps ?? '–'}` : ''}</div></div>
     ${sug ? `<button class="btn line" style="border-color:var(--acc);color:var(--acc)" data-a="kgSet" data-v="${r2((s.kg || 0) + step)}">La última vez llegaste al objetivo: subir a ${fmtKg((s.kg || 0) + step)} kg</button>` : ''}
-    <div class="stp"><button data-a="kgAdd" data-v="${-step}" aria-label="Bajar ${fmtKg(step)} kg">−</button><div class="val">${fmtKg(sh.kg)}<small>kg</small></div><button data-a="kgAdd" data-v="${step}" aria-label="Subir ${fmtKg(step)} kg">+</button></div>
+    <div class="stp"><button data-a="kgAdd" data-v="${-step}" aria-label="Bajar ${fmtKg(step)} kg">−</button><label class="val" for="kgIn"><input id="kgIn" inputmode="decimal" autocomplete="off" enterkeyhint="done" aria-label="Peso en kg: tócalo para escribirlo" value="${fmtKg(sh.kg)}"><small>kg</small></label><button data-a="kgAdd" data-v="${step}" aria-label="Subir ${fmtKg(step)} kg">+</button></div>
+    <div style="font-size:12px;color:var(--mute);text-align:center;margin-top:-4px">Toca el número para escribir cualquier peso</div>
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">${[-2.5, -1.25, 1.25, 2.5].map(x => `<button class="btn line num" style="font-size:18px" data-a="kgAdd" data-v="${x}">${x > 0 ? '+' : '−'}${fmtKg(Math.abs(x))}</button>`).join('')}</div>
     <div class="row"><div class="grow" style="font-size:14px;color:var(--soft)">Pesa extra de la máquina</div><div class="seg" style="width:168px">${[0, 1, 2].map(x => `<button data-a="kgExtra" data-v="${x}" aria-pressed="${sh.extra === x}">${x ? '+' + x : 'Sin'}</button>`).join('')}</div></div>
     <div class="col"><div class="seg" style="padding:4px">${[['hoy', 'Solo hoy'], ['plan', 'Desde ahora']].map(([k, t]) => `<button style="height:44px;font-size:15px" data-a="kgScope" data-v="${k}" aria-pressed="${sh.scope === k}">${t}</button>`).join('')}</div>
     <div style="font-size:13px;line-height:1.4;color:var(--mute)">${sh.scope === 'hoy' ? `El plan no cambia. La próxima vez verás en esta serie el peso que usaste hoy.` : `Este pasa a ser tu peso para esta serie en las próximas veces.`}</div></div>
-    <div style="display:grid;grid-template-columns:1fr 2fr;gap:10px"><button class="btn line" style="height:52px" data-a="closeSheet">Cancelar</button><button class="btn acc" style="height:52px;font-size:16px" data-a="kgSave">Guardar ${fmtKg(sh.kg)} kg</button></div>`;
+    <div style="display:grid;grid-template-columns:1fr 2fr;gap:10px"><button class="btn line" style="height:52px" data-a="closeSheet">Cancelar</button><button id="kgSaveBtn" class="btn acc" style="height:52px;font-size:16px" data-a="kgSave">Guardar ${fmtKg(sh.kg)} kg</button></div>`;
   } else if (sh.t === 'nota') {
     const en = S.active.entries[S.active.cur], s = en.sets[sh.i], canFix = !!planSlot(s, en);
     h = `${grab}<h2 class="h2">Nota · ${s.type === 'warm' ? 'calentamiento ' + (s.k + 1) : 'serie ' + (s.k + 1)}</h2>
@@ -707,8 +732,8 @@ const A = {
     if (S.active) { U.sheet = { t: 'confirm', title: 'Ya hay un entreno en curso', msg: 'Termina o descarta el entreno en curso antes de empezar otro.', ok: 'sesion', okLabel: 'Ver entreno' }; renderSheet(); return; }
     startSession(d.r);
   },
-  openEx(d) { S.active.cur = d.id; ensureEntry(d.id); save(); go('entreno'); },
-  next() { const a = S.active, n = a.order[a.order.indexOf(a.cur) + 1]; if (n) { a.cur = n; ensureEntry(n); save(); go('entreno'); } else go('sesion'); },
+  openEx(d) { S.active.cur = d.id; showBest(ensureEntry(d.id)); save(); go('entreno'); },
+  next() { const a = S.active, n = a.order[a.order.indexOf(a.cur) + 1]; if (n) { a.cur = n; showBest(ensureEntry(n)); save(); go('entreno'); } else go('sesion'); },
   rep(d) {
     const a = S.active, en = a.entries[a.cur], i = curIdx(en); if (i < 0) return;
     const s = en.sets[i]; s.reps = +d.n; s.at = Date.now(); delete s.skipped;
@@ -728,19 +753,18 @@ const A = {
   skip() { stopTimer(); },
   rest(d) { adjRest(+d.d); render(); },
   variant(d) {
-    const a = S.active, en = a.entries[a.cur], ex = EX(a.cur), v = VAR(ex, d.v);
+    const a = S.active, en = a.entries[a.cur], v = VAR(EX(a.cur), d.v);
     if (en.variantId === v.id) return;
-    const plan = planSets(v);
-    en.sets = plan.map(p => { const old = en.sets.find(o => o.type === p.type && o.k === p.k); return old && isLogged(old) ? old : p; });
-    en.variantId = v.id; save(); render();
+    showVar(en, v.id); save(); render();
   },
   kg(d) { const s = S.active.entries[S.active.cur].sets[+d.i]; U.sheet = { t: 'kg', i: +d.i, kg: s.kg ?? 0, extra: s.extra || 0, scope: 'hoy' }; renderSheet(); },
-  kgAdd(d) { U.sheet.kg = Math.max(0, r2(U.sheet.kg + +d.v)); renderSheet(); },
-  kgSet(d) { U.sheet.kg = +d.v; renderSheet(); },
+  kgAdd(d) { U.sheet.kg = Math.max(0, r2(U.sheet.kg + +d.v)); U.sheet.kgBad = false; renderSheet(); },
+  kgSet(d) { U.sheet.kg = +d.v; U.sheet.kgBad = false; renderSheet(); },
   kgExtra(d) { U.sheet.extra = +d.v; renderSheet(); },
   kgScope(d) { U.sheet.scope = d.v; renderSheet(); },
   kgSave() {
     const sh = U.sheet, a = S.active, en = a.entries[a.cur], s = en.sets[sh.i];
+    if (sh.kgBad) { const i = $('#kgIn'); if (i) i.focus(); return; }
     s.kg = sh.kg; s.extra = sh.extra; s.today = true;
     if (sh.scope === 'plan') {
       const ex = EX(a.cur), v = VAR(ex, en.variantId), arr = s.type === 'warm' ? v.warmup : v.sets;
@@ -785,7 +809,7 @@ const A = {
     toast(sh.ctx === 'active' && sh.scope === 'plan' && c.done ? 'Cardio cambiado para las próximas veces' : 'Cardio guardado');
   },
   finish() {
-    const a = S.active, pend = a.order.filter(id => { const en = a.entries[id]; return !en || curIdx(en) >= 0; }).length;
+    const a = S.active, pend = a.order.filter(id => { const en = a.entries[id]; return !en || !enDone(en); }).length;
     if (pend) { U.sheet = { t: 'confirm', title: 'Terminar entreno', msg: `Quedan ${pend} ejercicio${pend > 1 ? 's' : ''} sin terminar. Se guardará lo que hayas apuntado.`, ok: 'finishOk', okLabel: 'Terminar' }; renderSheet(); }
     else finishSession();
   },
@@ -853,8 +877,13 @@ const A = {
     const r = R(ex.routineId);
     if (E.isNew && r && !r.exercises.includes(ex.id)) r.exercises.push(ex.id);
     if (S.active && S.active.entries[ex.id]) { // refresca las series sin apuntar del entreno en curso
-      const en = S.active.entries[ex.id], v = VAR(ex, en.variantId), plan = planSets(v);
-      en.sets = plan.map(p => { const old = en.sets.find(o => o.type === p.type && o.k === p.k); return old && (isLogged(old) || old.today) ? old : (old && old.note ? { ...p, note: old.note, star: old.star } : p); });
+      const en = S.active.entries[ex.id];
+      const fresh = (ss, v) => planSets(v).map(p => { const old = ss.find(o => o.type === p.type && o.k === p.k); return old && (isLogged(old) || old.today) ? old : (old && old.note ? { ...p, note: old.note, star: old.star } : p); });
+      en.sets = fresh(en.sets, VAR(ex, en.variantId));
+      Object.keys(en.other || {}).forEach(vid => { // las otras máquinas: igual; si se ha borrado la máquina y no había nada apuntado, fuera
+        const v = ex.variants.find(x => x.id === vid);
+        if (v) en.other[vid] = fresh(en.other[vid], v); else if (!en.other[vid].some(isLogged)) delete en.other[vid];
+      });
     }
     if (S.active && E.isNew && S.active.routineId === ex.routineId && !S.active.order.includes(ex.id)) S.active.order.push(ex.id);
     const f = E.from; U.edit = null; save(); go(f === 'entreno' && S.active ? 'entreno' : 'rutinas'); toast('Ejercicio guardado');
@@ -862,6 +891,17 @@ const A = {
   edArchive() { U.sheet = { t: 'confirm', title: 'Quitar ejercicio', msg: 'Se quita de la rutina. Su historial se conserva.', ok: 'edArchiveOk', okLabel: 'Quitar' }; renderSheet(); },
   edArchiveOk() { const ex = U.edit.ex, r = R(ex.routineId); if (r) r.exercises = r.exercises.filter(x => x !== ex.id); if (S.exercises[ex.id]) S.exercises[ex.id].archived = true; if (S.active) S.active.order = S.active.order.filter(x => x !== ex.id); U.edit = null; U.sheet = null; save(); go('rutinas'); },
 };
+
+/* peso escrito a mano en la hoja de peso del entreno (coma o punto) */
+document.addEventListener('input', e => {
+  if (e.target.id !== 'kgIn' || !U.sheet || U.sheet.t !== 'kg') return;
+  const v = parseNum(e.target.value), ok = v != null && v >= 0 && v < 1000, b = $('#kgSaveBtn');
+  U.sheet.kgBad = !ok;
+  if (ok) U.sheet.kg = r2(v);
+  if (b) { b.textContent = ok ? 'Guardar ' + fmtKg(U.sheet.kg) + ' kg' : 'Escribe un peso'; b.style.opacity = ok ? '' : '.5'; }
+});
+document.addEventListener('focusin', e => { if (e.target.id === 'kgIn') setTimeout(() => e.target.select(), 0); });
+document.addEventListener('keydown', e => { if (e.target.id === 'kgIn' && e.key === 'Enter') e.target.blur(); });
 
 /* entradas de texto del editor: se guardan en el borrador */
 document.addEventListener('input', e => {
