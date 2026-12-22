@@ -1,6 +1,6 @@
 'use strict';
 /* Gym · app de entreno. Todo se guarda en el móvil (IndexedDB). */
-const VERSION = '1.2.3';
+const VERSION = '1.2.4';
 
 /* ---------- utilidades ---------- */
 const $ = s => document.querySelector(s);
@@ -142,22 +142,24 @@ function finishSession() {
   const a = S.active; if (!a) return;
   const entries = [];
   a.order.forEach(id => {
-    const en = a.entries[id]; if (!en) return;
+    const en = a.entries[id];
+    if (!en) { const ex = EX(id); if (ex) entries.push({ exerciseId: id, variantId: ex.variants[0].id, sets: [], notDone: true }); return; }
     // las series de cada máquina, cada una con su máquina (en el orden de las máquinas del ejercicio)
     const ex = EX(id), ord = ex ? ex.variants.map(v => v.id) : [], pos = vid => { const i = ord.indexOf(vid); return i < 0 ? 99 : i; };
     const groups = { ...(en.other || {}), [en.variantId]: en.sets };
     const vids = Object.keys(groups).sort((x, y) => pos(x) - pos(y));
     const sets = vids.flatMap(vid => groups[vid].filter(s => isLogged(s) || s.note).map(s => { const o = { ...s, v: s.v || vid }; delete o.planReps; return o; }));
     const main = vids.slice().sort((x, y) => nWork(groups[y]) - nWork(groups[x]) || (y === en.variantId) - (x === en.variantId))[0];
-    if (sets.length) entries.push({ exerciseId: id, variantId: main, sets });
+    entries.push(sets.some(isLogged) ? { exerciseId: id, variantId: main, sets } : { exerciseId: id, variantId: main, sets, notDone: true });
   });
+  const any = entries.some(e => e.sets.length); // solo se guarda si hay algo apuntado (series o notas)
   stopTimer(true);
-  if (entries.length) {
+  if (any) {
     S.sessions.push({ id: a.id, routineId: a.routineId, date: a.date, done: true, startedAt: a.startedAt, endedAt: Date.now(), entries, cardio: a.cardio ? { ...a.cardio } : undefined });
     sortSessions();
   }
   S.active = null; releaseWake(); save(true);
-  if (entries.length) { U.hf = null; U.hs = a.id; go('hdet'); toast('Entreno guardado'); } // resumen del entreno
+  if (any) { U.hf = null; U.hs = a.id; go('hdet'); toast('Entreno guardado'); } // resumen del entreno
   else { go('hoy'); toast('No había nada apuntado: no se ha guardado'); }
 }
 
@@ -556,6 +558,16 @@ function vEditar() {
 /* ---------- historial ---------- */
 const fFecha = s => { const d = pISO(s); return d.getDate() + ' ' + M3[d.getMonth()] + ' ' + d.getFullYear(); };
 const pl = (n, uno, varios) => n + ' ' + (n === 1 ? uno : varios);
+// Orden real del entreno: por la hora de la primera serie apuntada. Los que no tienen hora (no hechos, o
+// entrenos del Excel) van justo después del que les precede en la rutina (los entrenos se guardan en orden de rutina).
+function realOrder(s) {
+  const t = en => en.sets.reduce((m, x) => x.at && (m == null || x.at < m) ? x.at : m, null);
+  const out = s.entries.filter(en => t(en) != null).sort((p, q) => t(p) - t(q));
+  if (!out.length) return s.entries;
+  s.entries.forEach((en, i) => { if (t(en) == null) out.splice(i ? out.indexOf(s.entries[i - 1]) + 1 : 0, 0, en); });
+  return out;
+}
+const nNotDone = s => s.entries.filter(en => en.notDone).length;
 const workDone = s => s.entries.reduce((n, en) => n + en.sets.filter(x => x.type !== 'warm' && x.reps != null).length, 0);
 const exName = id => (EX(id) && EX(id).name) || id;
 const histList = () => S.sessions.filter(s => !U.hf || s.routineId === U.hf); // de la más antigua a la más reciente
@@ -598,7 +610,7 @@ function vHist() {
   const row = s => {
     const d = pISO(s.date), r = R(s.routineId), t = sessTimes(s);
     const notas = s.entries.some(en => en.sets.some(x => x.note));
-    return `<button type="button" class="hl" data-a="hOpen" data-id="${esc(s.id)}"><span class="dn"><b>${d.getDate()}</b><small>${D3[d.getDay()]}</small></span><span class="tx"><b>${r ? esc(r.num) + ' · ' + esc(r.name) : 'Rutina'}</b><small>${pl(workDone(s), 'serie', 'series')}${t ? ' · ' + fMin(t.total) : ''}${notas ? ' · <span class="ok">notas</span>' : ''}</small></span><span class="ch" aria-hidden="true">›</span></button>`;
+    return `<button type="button" class="hl" data-a="hOpen" data-id="${esc(s.id)}"><span class="dn"><b>${d.getDate()}</b><small>${D3[d.getDay()]}</small></span><span class="tx"><b>${r ? esc(r.num) + ' · ' + esc(r.name) : 'Rutina'}</b><small>${pl(workDone(s), 'serie', 'series')}${t ? ' · ' + fMin(t.total) : ''}${nNotDone(s) ? ' · ' + pl(nNotDone(s), 'no hecho', 'no hechos') : ''}${notas ? ' · <span class="ok">notas</span>' : ''}</small></span><span class="ch" aria-hidden="true">›</span></button>`;
   };
   let html = '', mk = '';
   histWeeks().reverse().forEach(w => {
@@ -613,9 +625,14 @@ function vHistDet() {
   const l = histList(), i = l.findIndex(x => x.id === U.hs), s = l[i];
   if (!s) { U.view = 'historial'; return vHist(); }
   const r = R(s.routineId), prev = l[i - 1], next = l[i + 1], t = sessTimes(s);
-  const info = [pl(s.entries.length, 'ejercicio', 'ejercicios'), pl(workDone(s), 'serie', 'series'), s.source === 'excel' ? 'del Excel' : ''].filter(Boolean).join(' · ');
+  const nd = nNotDone(s);
+  const info = [pl(s.entries.length - nd, 'ejercicio', 'ejercicios'), nd ? pl(nd, 'no hecho', 'no hechos') : '', pl(workDone(s), 'serie', 'series'), s.source === 'excel' ? 'del Excel' : ''].filter(Boolean).join(' · ');
   const tiles = t ? `<div style="display:grid;grid-template-columns:repeat(${s.cardio ? 3 : 1},1fr);gap:8px">${s.cardio ? `<div class="stat"><b>${fMin(t.pesas)}</b><span>pesas</span></div><div class="stat"><b>${s.cardio.done ? fMin(t.cardio) : '–'}</b><span>cardio</span></div>` : ''}<div class="stat"><b style="color:var(--tx)">${fMin(t.total)}</b><span>${s.cardio ? 'total' : 'duración'}</span></div></div>` : '';
-  const exs = s.entries.map(en => {
+  const exs = realOrder(s).map(en => {
+    if (en.notDone) { // ejercicio de la rutina que no se hizo: en su sitio, en gris
+      const notes = en.sets.map(x => x.note).filter(Boolean);
+      return `<div class="htbl" style="padding-bottom:12px"><div class="row" style="gap:8px"><div class="grow" style="font:700 20px/1.1 'Barlow Condensed',sans-serif;text-transform:uppercase;color:var(--mute)">${esc(exName(en.exerciseId))}</div><span style="flex:none;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;color:var(--mute)">No hecho</span></div>${notes.length ? `<div style="font-size:13px;color:var(--soft);padding-top:6px">${notes.map(esc).join(' · ')}</div>` : ''}</div>`;
+    }
     const ex = EX(en.exerciseId);
     const vids = [...new Set(en.sets.map(x => x.v || en.variantId))];
     const vn = id => ex ? VAR(ex, id).name : '';
@@ -810,7 +827,7 @@ const A = {
   },
   finish() {
     const a = S.active, pend = a.order.filter(id => { const en = a.entries[id]; return !en || !enDone(en); }).length;
-    if (pend) { U.sheet = { t: 'confirm', title: 'Terminar entreno', msg: `Quedan ${pend} ejercicio${pend > 1 ? 's' : ''} sin terminar. Se guardará lo que hayas apuntado.`, ok: 'finishOk', okLabel: 'Terminar' }; renderSheet(); }
+    if (pend) { U.sheet = { t: 'confirm', title: 'Terminar entreno', msg: `${pend > 1 ? 'Quedan' : 'Queda'} ${pend} ejercicio${pend > 1 ? 's' : ''} sin terminar. Se guardará lo que hayas apuntado, y los que no hayas empezado saldrán en el Historial como "No hecho".`, ok: 'finishOk', okLabel: 'Terminar' }; renderSheet(); }
     else finishSession();
   },
   finishOk() { U.sheet = null; finishSession(); },
@@ -939,7 +956,7 @@ const csvCell = v => { const s = v == null ? '' : String(v); return /[;"\n]/.tes
 const csvNum = v => v == null ? '' : String(r2(v)).replace('.', ',');
 function exportCsvE() {
   const rows = [['fecha', 'rutina', 'ejercicio', 'máquina', 'tipo', 'serie', 'kg', 'pesa_extra', 'repes', 'no_hecha', 'nota', 'destacada', 'min_pesas', 'min_cardio', 'min_total']];
-  S.sessions.forEach(s => { const r = R(s.routineId), tm = sessTimes(s) || {}; s.entries.forEach(en => { const ex = EX(en.exerciseId) || { name: en.exerciseId, variants: [] }; const cnt = { warm: 0, work: 0 }; en.sets.forEach(x => { const v = ex.variants.find(z => z.id === (x.v || en.variantId)); const t = x.type === 'warm' ? 'warm' : 'work'; cnt[t]++; rows.push([s.date, r ? r.num + ' · ' + r.name : s.routineId, ex.name, v ? v.name : '', t === 'warm' ? 'calentamiento' : 'serie', cnt[t], csvNum(x.kg), x.extra || '', x.reps ?? '', x.skipped ? 'sí' : '', [x.fixed, x.note].filter(Boolean).join(' · '), x.star || x.fixed ? 'sí' : '', tm.pesas ?? '', tm.cardio ?? '', tm.total ?? '']); }); }); });
+  S.sessions.forEach(s => { const r = R(s.routineId), tm = sessTimes(s) || {}; realOrder(s).forEach(en => { const ex = EX(en.exerciseId) || { name: en.exerciseId, variants: [] }; const cnt = { warm: 0, work: 0 }; if (en.notDone) { rows.push([s.date, r ? r.num + ' · ' + r.name : s.routineId, ex.name, '', 'ejercicio no hecho', '', '', '', '', 'sí', en.sets.map(x => x.note).filter(Boolean).join(' · '), '', tm.pesas ?? '', tm.cardio ?? '', tm.total ?? '']); return; } en.sets.forEach(x => { const v = ex.variants.find(z => z.id === (x.v || en.variantId)); const t = x.type === 'warm' ? 'warm' : 'work'; cnt[t]++; rows.push([s.date, r ? r.num + ' · ' + r.name : s.routineId, ex.name, v ? v.name : '', t === 'warm' ? 'calentamiento' : 'serie', cnt[t], csvNum(x.kg), x.extra || '', x.reps ?? '', x.skipped ? 'sí' : '', [x.fixed, x.note].filter(Boolean).join(' · '), x.star || x.fixed ? 'sí' : '', tm.pesas ?? '', tm.cardio ?? '', tm.total ?? '']); }); }); });
   download('﻿' + rows.map(r => r.map(csvCell).join(';')).join('\n'), `gym-entrenos-${today()}.csv`, 'text/csv');
 }
 function exportCsvP() {
